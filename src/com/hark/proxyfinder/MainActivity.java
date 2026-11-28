@@ -74,6 +74,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (b == null) {
+            final Updater up = new Updater(this);
+            new android.os.Handler().postDelayed(new Runnable() { public void run() { if (!isFinishing()) up.autoCheck(); } }, 1500); // once a day, silent unless newer
+        }
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (Build.VERSION.SDK_INT >= 21) getWindow().setStatusBarColor(Ui.PRIMARY_DARK);
         tab = Store.tab(this);
@@ -142,7 +146,7 @@ public class MainActivity extends Activity {
         card.setBackground(Ui.round(c, Ui.CARD, 12, Ui.LINE));
         card.setPadding(Ui.dp(c, 10), Ui.dp(c, 6), Ui.dp(c, 10), Ui.dp(c, 6));
         cbIran = new CheckBox(c);
-        cbIran.setText("Server in Iran (GeoIP = IR)");
+        cbIran.setText("Server in Iran (offline IP list)");
         cbIran.setTextColor(Ui.TEXT);
         cbIran.setChecked(Store.filterIranServer(c));
         card.addView(cbIran);
@@ -157,6 +161,12 @@ public class MainActivity extends Activity {
         TextView h2 = Ui.faHint(c, "تست واقعی از همین گوشی و اینترنت شما");
         h2.setPadding(Ui.dp(c, 32), 0, 0, Ui.dp(c, 2));
         card.addView(h2);
+        // two-step flow: Download (with VPN) then Scan (without VPN); the live-test switch is no longer needed
+        cbLive.setVisibility(View.GONE);
+        h2.setVisibility(View.GONE);
+        TextView h3 = Ui.faHint(c, "۱) با VPN دانلود کن  ۲) VPN رو خاموش کن و Scan بزن");
+        h3.setPadding(Ui.dp(c, 4), Ui.dp(c, 4), 0, Ui.dp(c, 2));
+        card.addView(h3);
         cbIran.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(android.widget.CompoundButton v, boolean on) { Store.putBool(MainActivity.this, "fIran", on); }
         });
@@ -179,8 +189,8 @@ public class MainActivity extends Activity {
         btnSearchAll.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Set<String> p = new HashSet<>();
-                Collections.addAll(p, Util.PROTOS);
-                startSearch(p);
+                if (tab < 4) p.add(Util.PROTOS[tab]); else Collections.addAll(p, Util.PROTOS);
+                startScan(p);
             }
         });
         btns.addView(btnSearch, Ui.margins(c, 0, -2, 1, 0, 0, 4, 0));
@@ -190,7 +200,7 @@ public class MainActivity extends Activity {
         // progress
         LinearLayout prog = Ui.row(c);
         LinearLayout pc = Ui.col(c);
-        status = Ui.text(c, "Pick a protocol and press Search", 13, Ui.SUB, false);
+        status = Ui.text(c, "Step 1: Download (VPN on) · Step 2: Scan (VPN off)", 13, Ui.SUB, false);
         pc.addView(status);
         bar = new ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(1000);
@@ -297,8 +307,9 @@ public class MainActivity extends Activity {
         tab = i;
         Store.putInt(this, "tab", i);
         for (int k = 0; k < 5; k++) Ui.styleChip(tabViews[k], k == i);
-        btnSearch.setText(i < 4 ? "Search " + TAB_LABELS[i] : "Search all");
-        btnSearchAll.setVisibility(i < 4 ? View.VISIBLE : View.GONE); // ALL tab: main button already searches all
+        btnSearch.setText(i < 4 ? "1 · Download " + TAB_LABELS[i] : "1 · Download all");
+        btnSearchAll.setText(i < 4 ? "2 · Scan " + TAB_LABELS[i] : "2 · Scan all");
+        btnSearchAll.setVisibility(View.VISIBLE);
         refreshList();
     }
 
@@ -380,14 +391,14 @@ public class MainActivity extends Activity {
         if (running) return;
         if (!online()) { toast("No network connection · اتصال اینترنت برقرار نیست"); return; }
         final boolean iranServer = cbIran.isChecked();
-        final boolean live = cbLive.isChecked();
+        final boolean live = false; // download only; scanning is step 2
         final int timeoutMs = Store.timeoutS(this) * 1000;
         final int threads = Store.threads(this);
         final int maxTest = Store.maxTest(this);
         final int geoBudget = Store.geoBudget(this);
         stopFlag[0] = false;
         setRunning(true);
-        setStatus("Fetching sources…", -1);
+        setStatus("Step 1 · Downloading lists…", -1);
         final Context app = getApplicationContext();
         new Thread(new Runnable() {
             public void run() {
@@ -427,23 +438,12 @@ public class MainActivity extends Activity {
 
         GeoIp geo = new GeoIp(app);
         geo.fill(cand, 0, stopFlag, null); // cache only
+        IranIp.tag(app, cand); // offline list, no internet needed
         if (iranServer) {
-            // country-specific sources are already tagged IR; look up the rest within the budget
-            List<ProxyItem> unknown = new ArrayList<>();
-            for (ProxyItem p : cand) if (p.country == null) unknown.add(p);
-            Collections.sort(unknown, BY_SOURCES);
-            if (!unknown.isEmpty() && geoBudget > 0) {
-                setStatus("GeoIP lookup (ip-api.com, ~1500 IPs/min)…", 0);
-                geo.fill(unknown, geoBudget, stopFlag, new GeoIp.Progress() {
-                    public void onGeo(int done, int total) {
-                        setStatus(String.format(Locale.US, "GeoIP %d/%d", done, total), total == 0 ? 0 : done * 1000 / total);
-                    }
-                });
-            }
             List<ProxyItem> ir = new ArrayList<>();
             for (ProxyItem p : cand) if (p.isIran()) ir.add(p);
             cand = ir;
-            if (cand.isEmpty()) return "No Iranian proxies found this time. Try again later or raise the GeoIP budget in Settings.";
+            if (cand.isEmpty()) return "No Iranian proxies found this time. Try again later.";
         }
         if (stopFlag[0]) return "Stopped";
 
@@ -494,7 +494,7 @@ public class MainActivity extends Activity {
         String ps = protos.size() == 4 ? "all protocols" : protos.iterator().next().toUpperCase(Locale.US);
         String s = live
                 ? String.format(Locale.US, "%s: %d working of %d tested", ps, alive, cand.size())
-                : String.format(Locale.US, "%s: %d found (not tested)", ps, cand.size());
+                : String.format(Locale.US, "Step 1 done · %s: %d downloaded. Turn VPN off, then press Scan.", ps, cand.size());
         if (dropped > 0) s += String.format(Locale.US, " · %d over the limit skipped", dropped);
         if (failed > 0) s += String.format(Locale.US, " · %d sources failed", failed);
         if (stopped) s = "Stopped · " + s;
@@ -508,6 +508,72 @@ public class MainActivity extends Activity {
             return b.sources - a.sources;
         }
     };
+
+    private void startScan(final Set<String> protos) {
+        if (running) return;
+        if (!online()) { toast("No network connection · اتصال اینترنت برقرار نیست"); return; }
+        final List<ProxyItem> orig = new ArrayList<>();
+        final List<ProxyItem> todo = new ArrayList<>(); // scanned on copies so the list on screen never changes mid-sort
+        synchronized (results) {
+            for (ProxyItem p : results) if (protos.contains(p.proto)) {
+                try { todo.add(ProxyItem.fromJson(p.toJson())); orig.add(p); } catch (Exception e) { }
+            }
+        }
+        if (todo.isEmpty()) { toast("Nothing to scan — press Download first · اول دانلود کن"); return; }
+        final int timeoutMs = Store.timeoutS(this) * 1000;
+        final int threads = Store.threads(this);
+        final int geoBudget = Store.geoBudget(this);
+        stopFlag[0] = false;
+        setRunning(true);
+        final Context app = getApplicationContext();
+        new Thread(new Runnable() {
+            public void run() {
+                String summary;
+                try {
+                    for (ProxyItem p : todo) { p.status = ProxyItem.UNTESTED; p.latencyMs = -1; }
+                    final int total = todo.size();
+                    setStatus(String.format(Locale.US, "Step 2 · Scanning 0/%d · alive 0", total), 0);
+                    Tester t = new Tester(timeoutMs, threads);
+                    tester = t;
+                    if (stopFlag[0]) t.stop();
+                    t.run(todo, new Tester.Listener() {
+                        public void onProgress(int tested, int tot, int al) {
+                            if (tested < tot && throttle()) return;
+                            setStatus(String.format(Locale.US, "Step 2 · Scanning %d/%d · alive %d", tested, tot, al), tot == 0 ? 0 : tested * 1000 / tot);
+                        }
+                    });
+                    boolean stopped = t.isStopped();
+                    int alive = 0;
+                    List<ProxyItem> al = new ArrayList<>();
+                    for (ProxyItem p : todo) if (p.status == ProxyItem.ALIVE) { alive++; if (p.country == null) al.add(p); }
+                    IranIp.tag(app, al);
+                    List<ProxyItem> need = new ArrayList<>();
+                    for (ProxyItem p : al) if (p.country == null) need.add(p);
+                    if (!need.isEmpty() && !stopped && geoBudget > 0) {
+                        setStatus("Looking up countries of working proxies…", -1);
+                        new GeoIp(app).fill(need, geoBudget, stopFlag, null); // gives up at once without VPN
+                    }
+                    synchronized (results) {
+                        for (int i = 0; i < orig.size(); i++) {
+                            ProxyItem o = orig.get(i), n = todo.get(i);
+                            o.status = n.status; o.latencyMs = n.latencyMs; o.checkedAt = n.checkedAt;
+                            o.tlsProxy = n.tlsProxy; if (n.country != null) o.country = n.country;
+                        }
+                        Store.saveResults(app, new ArrayList<>(results));
+                    }
+                    String ps = protos.size() == 4 ? "all protocols" : protos.iterator().next().toUpperCase(Locale.US);
+                    summary = String.format(Locale.US, "%s: %d working of %d scanned", ps, alive, total);
+                    if (stopped) summary = "Stopped · " + summary;
+                } catch (Throwable th) {
+                    summary = "Error: " + th.getClass().getSimpleName() + (th.getMessage() != null ? " " + th.getMessage() : "");
+                }
+                final String fin = summary;
+                ui.post(new Runnable() {
+                    public void run() { setRunning(false); tester = null; status.setText(fin); refreshList(); }
+                });
+            }
+        }, "scan").start();
+    }
 
     private void stopSearch() {
         stopFlag[0] = true;

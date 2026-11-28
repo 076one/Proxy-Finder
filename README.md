@@ -23,3 +23,10 @@ No Gradle needed; see `build.sh`.
 
 ## Note
 Public proxies are run by unknown third parties. Don't send passwords or sensitive data through them.
+
+
+## 0.2.4
+- Two steps: **1 · Download** the lists (VPN on), then **2 · Scan** them (VPN off, from the network you want to use).
+- "Server in Iran" uses a bundled offline Iran IPv4 list (RIPE NCC), no online lookup needed.
+- 103 sources (93 on by default).
+- In-app update: the app checks this repo's latest Release once a day (and Settings → Check for updates), downloads the APK and opens the installer.

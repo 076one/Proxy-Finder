@@ -23,6 +23,9 @@ public class GeoIp {
     private static final long CACHE_MS = 30L * 24 * 3600 * 1000;
     private static final long MIN_GAP_MS = 4200;
     private static long lastRequest = 0;
+    private static final int PAUSE_S = 15;
+    /** true when the last fill() gave up because ip-api.com could not be reached */
+    public boolean lastError = false;
 
     public interface Progress { void onGeo(int done, int total); }
 
@@ -55,14 +58,17 @@ public class GeoIp {
             if (c != null) { if (c.length() == 2) p.country = c; }
             else unknown.add(p.ip);
         }
+        lastError = false;
         if (budget <= 0 || unknown.isEmpty()) return;
         List<String> ips = new ArrayList<>(unknown);
         if (ips.size() > budget) ips = ips.subList(0, budget);
         Map<String, String> found = new HashMap<>();
         int done = 0;
+        boolean anyOk = false;
         for (int i = 0; i < ips.size() && !stop[0]; i += 100) {
             List<String> chunk = ips.subList(i, Math.min(ips.size(), i + 100));
             int tries = 0;
+            boolean ok = false;
             while (tries++ < 3 && !stop[0]) {
                 waitTurn(stop);
                 int[] rl = new int[]{-1, -1, -1};
@@ -74,7 +80,7 @@ public class GeoIp {
                         q.put("fields", "status,countryCode,query");
                         req.put(q);
                     }
-                    String body = Util.httpPost("http://ip-api.com/batch", req.toString(), 15000, rl);
+                    String body = Util.httpPost("http://ip-api.com/batch", req.toString(), 8000, rl);
                     JSONArray a = new JSONArray(body);
                     long now = System.currentTimeMillis();
                     synchronized (cache) {
@@ -86,13 +92,17 @@ public class GeoIp {
                             found.put(ip, cc);
                         }
                     }
-                    if (rl[0] == 0 && rl[1] > 0) sleep(rl[1] * 1000L + 500, stop);
+                    ok = true; anyOk = true;
+                    if (rl[0] == 0 && rl[1] > 0) sleep(Math.min(rl[1], PAUSE_S) * 1000L + 500, stop);
                     break;
                 } catch (Exception e) {
-                    // 429 or network error: wait out the window (X-Ttl when given, else a minute)
-                    sleep((rl[1] > 0 ? rl[1] : 60) * 1000L + 500, stop);
+                    // ip-api unreachable (e.g. no VPN) and nothing worked yet: give up at once
+                    if (!anyOk) { lastError = true; break; }
+                    // 429 or a hiccup: pause 15 s and retry
+                    sleep(PAUSE_S * 1000L, stop);
                 }
             }
+            if (!ok && !anyOk) break;
             done += chunk.size();
             if (prog != null) prog.onGeo(done, ips.size());
         }

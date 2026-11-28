@@ -153,7 +153,14 @@ public class SettingsActivity extends Activity {
         TextView warn = Ui.text(c, "Public proxies are run by unknown people. Don't send passwords or personal data through them unless the site uses HTTPS.", 12, Ui.SUB, false);
         body.addView(warn, Ui.margins(c, -1, -2, 0, 0, 16, 0, 0));
         body.addView(Ui.faHint(c, "پروکسی‌های عمومی را افراد ناشناس اداره می‌کنند؛ اطلاعات حساس را بدون HTTPS نفرستید."));
-        body.addView(Ui.text(c, "Proxy Finder 0.1", 12, Ui.SUB, false), Ui.margins(c, -1, -2, 0, 0, 12, 0, 0));
+        section(body, "Update", "به‌روزرسانی");
+        TextView upd = Ui.button(c, "Check for updates", false);
+        upd.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { new Updater(SettingsActivity.this).check(false); }
+        });
+        body.addView(upd, Ui.margins(c, -1, -2, 0, 0, 4, 0, 0));
+        body.addView(Ui.faHint(c, "نسخه‌ی جدید از GitHub دانلود و نصب می‌شود. برنامه روزی یک بار خودش هم چک می‌کند."));
+        body.addView(Ui.text(c, "Proxy Finder " + Updater.currentVersion(this), 12, Ui.SUB, false), Ui.margins(c, -1, -2, 0, 0, 12, 0, 0));
 
         setContentView(root);
     }
