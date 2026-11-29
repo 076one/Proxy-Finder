@@ -11,7 +11,7 @@ An Android app that collects free public **HTTP, HTTPS, SOCKS4 and SOCKS5** prox
 - **Server in Iran** filter (source country tags + GeoIP via ip-api.com)
 - **Works from my connection**: real live test through each proxy from the phone, with latency
 - HTTPS proxies tested both as TLS-to-proxy and plain CONNECT
-- Sorted by ping, colour-coded; **Green only** filter (< 1500 ms)
+- Sorted by ping, colour-coded; **Green only** (< 1000 ms), **≤ 400 ms** and **≤ 200 ms** filters
 - Copy all, Share, Save to Downloads (`ip:port` or `scheme://ip:port`)
 - Sources kept in `assets/sources.json`; custom source URLs can be added in Settings
 
