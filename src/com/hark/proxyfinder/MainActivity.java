@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
 
     private TextView[] tabViews = new TextView[5];
     private CheckBox cbIran, cbLive;
-    private TextView btnSearch, btnSearchAll, btnStop, status, count, chipAlive, chipIran, chipGreen, chipFormat;
+    private TextView btnSearch, btnSearchAll, btnStop, status, count, chipAlive, chipIran, chipGreen, chip200, chip400, chipFormat;
     private ProgressBar bar;
     private ListView list;
     private Adapter adapter;
@@ -223,10 +223,16 @@ public class MainActivity extends Activity {
         chipAlive = Ui.chip(c, "Alive only");
         chipIran = Ui.chip(c, "\uD83C\uDDEE\uD83C\uDDF7 Iran only");
         chipGreen = Ui.chip(c, "Green only");
+        chip200 = Ui.chip(c, "\u2264 200 ms");
+        chip400 = Ui.chip(c, "\u2264 400 ms");
         chipFormat = Ui.chip(c, "ip:port");
         Ui.styleChip(chipAlive, Store.chipAlive(c));
         Ui.styleChip(chipIran, Store.chipIran(c));
-        Ui.styleChip(chipGreen, Store.chipGreen(c));
+        // one ping filter at a time: green (< 1000 ms), <= 400 ms or <= 200 ms
+        int pf = Store.prefs(c).getInt("pingFilter", Store.chipGreen(c) ? 1000 : 0);
+        Ui.styleChip(chipGreen, pf == 1000);
+        Ui.styleChip(chip200, pf == 200);
+        Ui.styleChip(chip400, pf == 400);
         updateFormatChip();
         chipAlive.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -240,12 +246,9 @@ public class MainActivity extends Activity {
                 Ui.styleChip(chipIran, on); Store.putBool(MainActivity.this, "cIran", on); refreshList();
             }
         });
-        chipGreen.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                boolean on = !chipGreen.isSelected();
-                Ui.styleChip(chipGreen, on); Store.putBool(MainActivity.this, "cGreen", on); refreshList();
-            }
-        });
+        chipGreen.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setPingFilter(chipGreen.isSelected() ? 0 : 1000); } });
+        chip400.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setPingFilter(chip400.isSelected() ? 0 : 400); } });
+        chip200.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { setPingFilter(chip200.isSelected() ? 0 : 200); } });
         chipFormat.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Store.putBool(MainActivity.this, "scheme", !Store.withScheme(MainActivity.this));
@@ -255,6 +258,8 @@ public class MainActivity extends Activity {
         chips.addView(chipAlive, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
         chips.addView(chipIran, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
         chips.addView(chipGreen, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
+        chips.addView(chip400, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
+        chips.addView(chip200, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
         chips.addView(chipFormat, Ui.margins(c, -2, -2, 0, 0, 0, 10, 0));
         TextView aCopy = Ui.button(c, "Copy all", false);
         TextView aShare = Ui.button(c, "Share .txt", false);
@@ -322,7 +327,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshList() {
-        boolean alive = chipAlive.isSelected(), iran = chipIran.isSelected(), green = chipGreen.isSelected();
+        boolean alive = chipAlive.isSelected(), iran = chipIran.isSelected();
+        int maxMs = pingFilter();
+        boolean green = maxMs > 0;
         shown.clear();
         int aliveN = 0, total = 0;
         synchronized (results) {
@@ -332,20 +339,36 @@ public class MainActivity extends Activity {
                 if (p.status == ProxyItem.ALIVE) aliveN++;
                 if (alive && p.status != ProxyItem.ALIVE) continue;
                 if (iran && !p.isIran()) continue;
-                if (green && !isGreen(p)) continue;
+                if (green && !fasterThan(p, maxMs)) continue;
                 shown.add(p);
             }
         }
         Collections.sort(shown, ORDER);
         adapter.notifyDataSetChanged();
         count.setText(String.format(Locale.US, "Showing %d of %d · alive %d", shown.size(), total, aliveN)
-                + (green ? String.format(Locale.US, " · green (< %d ms)", GREEN_MS) : ""));
+                + (maxMs == GREEN_MS ? String.format(Locale.US, " · green (< %d ms)", GREEN_MS) : green ? String.format(Locale.US, " · \u2264 %d ms", maxMs) : ""));
     }
 
     /** Same threshold that colours a ping green (Ui.GOOD) in the list. */
-    static final int GREEN_MS = 1500;
+    static final int GREEN_MS = 1000;
 
     static boolean isGreen(ProxyItem p) { return p.status == ProxyItem.ALIVE && p.latencyMs >= 0 && p.latencyMs < GREEN_MS; }
+
+    /** Green (< 1000 ms) or the strict 400 / 200 ms filters (inclusive). */
+    static boolean fasterThan(ProxyItem p, int maxMs) {
+        if (maxMs == GREEN_MS) return isGreen(p);
+        return p.status == ProxyItem.ALIVE && p.latencyMs >= 0 && p.latencyMs <= maxMs;
+    }
+
+    int pingFilter() { return chip200.isSelected() ? 200 : chip400.isSelected() ? 400 : chipGreen.isSelected() ? GREEN_MS : 0; }
+
+    void setPingFilter(int ms) {
+        Ui.styleChip(chipGreen, ms == GREEN_MS);
+        Ui.styleChip(chip400, ms == 400);
+        Ui.styleChip(chip200, ms == 200);
+        Store.prefs(this).edit().putInt("pingFilter", ms).putBoolean("cGreen", ms == GREEN_MS).apply();
+        refreshList();
+    }
 
     /** Alive by latency, then untested, then dead; ties: listed by more sources first. */
     static final Comparator<ProxyItem> ORDER = new Comparator<ProxyItem>() {
@@ -617,7 +640,9 @@ public class MainActivity extends Activity {
 
     private String fileName() {
         String p = tab < 4 ? Util.PROTOS[tab] : "all";
-        if (chipGreen.isSelected()) return String.format(Locale.US, "proxies-%s-green.txt", p);
+        int ms = pingFilter();
+        if (ms == GREEN_MS) return String.format(Locale.US, "proxies-%s-green.txt", p);
+        if (ms > 0) return String.format(Locale.US, "proxies-%s-%dms.txt", p, ms);
         return "proxies-" + p + "-" + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ".txt";
     }
 
