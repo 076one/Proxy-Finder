@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
     private final List<ProxyItem> shown = new ArrayList<>();     // UI thread only
 
     private int tab;
+    private final Set<String> ispSel = new HashSet<>(); // empty = every ISP
     private volatile boolean running;
     private final boolean[] stopFlag = {false};
     private volatile Tester tester;
@@ -66,7 +67,7 @@ public class MainActivity extends Activity {
 
     private TextView[] tabViews = new TextView[5];
     private CheckBox cbIran, cbLive;
-    private TextView btnSearch, btnSearchAll, btnStop, status, count, chipAlive, chipIran, chipGreen, chip200, chip400, chipFormat;
+    private TextView btnSearch, btnSearchAll, btnStop, status, count, chipAlive, chipIran, chipGreen, chip200, chip400, chipIsp, chipPick, chipFormat;
     private ProgressBar bar;
     private ListView list;
     private Adapter adapter;
@@ -226,6 +227,18 @@ public class MainActivity extends Activity {
         chip200 = Ui.chip(c, "\u2264 200 ms");
         chip400 = Ui.chip(c, "\u2264 400 ms");
         chipFormat = Ui.chip(c, "ip:port");
+        chipIsp = Ui.chip(c, "Sort by ISP");
+        Ui.styleChip(chipIsp, Store.prefs(this).getBoolean("cIsp", false));
+        chipIsp.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                boolean on = !chipIsp.isSelected();
+                Ui.styleChip(chipIsp, on); Store.putBool(MainActivity.this, "cIsp", on); refreshList();
+                if (!on || running) return;
+                List<ProxyItem> todo = new ArrayList<>();
+                for (ProxyItem p : shown) if (p.status == ProxyItem.ALIVE && p.isp == null) todo.add(p);
+                if (!todo.isEmpty()) lookup(todo);
+            }
+        });
         Ui.styleChip(chipAlive, Store.chipAlive(c));
         Ui.styleChip(chipIran, Store.chipIran(c));
         // one ping filter at a time: green (< 1000 ms), <= 400 ms or <= 200 ms
@@ -255,6 +268,10 @@ public class MainActivity extends Activity {
                 updateFormatChip(); adapter.notifyDataSetChanged();
             }
         });
+        chips.addView(chipIsp, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
+        chipPick = Ui.chip(c, "Select ISP");
+        chipPick.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickIsp(); } });
+        chips.addView(chipPick, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
         chips.addView(chipAlive, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
         chips.addView(chipIran, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
         chips.addView(chipGreen, Ui.margins(c, -2, -2, 0, 0, 0, 6, 0));
@@ -264,7 +281,7 @@ public class MainActivity extends Activity {
         TextView aCopy = Ui.button(c, "Copy all", false);
         TextView aShare = Ui.button(c, "Share .txt", false);
         TextView aSave = Ui.button(c, "Save to Downloads", false);
-        TextView aGeo = Ui.button(c, "Countries", false);
+        TextView aGeo = Ui.button(c, "ISP / Countries", false);
         aCopy.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { copyAll(); } });
         aShare.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { shareTxt(); } });
         aSave.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { saveToDownloads(); } });
@@ -340,13 +357,61 @@ public class MainActivity extends Activity {
                 if (alive && p.status != ProxyItem.ALIVE) continue;
                 if (iran && !p.isIran()) continue;
                 if (green && !fasterThan(p, maxMs)) continue;
+                if (!ispSel.isEmpty() && (p.status != ProxyItem.ALIVE || !ispSel.contains(ispName(p)))) continue;
                 shown.add(p);
             }
         }
-        Collections.sort(shown, ORDER);
+        Collections.sort(shown, grouped() ? BY_ISP : ORDER);
+        Ui.styleChip(chipPick, !ispSel.isEmpty());
+        chipPick.setText(ispSel.isEmpty() ? "Select ISP" : "Select ISP (" + ispSel.size() + ")");
         adapter.notifyDataSetChanged();
         count.setText(String.format(Locale.US, "Showing %d of %d · alive %d", shown.size(), total, aliveN)
                 + (maxMs == GREEN_MS ? String.format(Locale.US, " · green (< %d ms)", GREEN_MS) : green ? String.format(Locale.US, " · \u2264 %d ms", maxMs) : ""));
+    }
+
+    private boolean grouped() { return chipIsp.isSelected() || !ispSel.isEmpty(); }
+
+    private static String ispName(ProxyItem p) { return p.isp != null ? p.isp : "Unknown ISP"; }
+
+    /** Multi-choice list of the ISPs of working proxies (current tab and filters), with counts. */
+    private void pickIsp() {
+        final java.util.TreeMap<String, Integer> n = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        boolean iran = chipIran.isSelected();
+        int maxMs = pingFilter();
+        synchronized (results) {
+            for (ProxyItem p : results) {
+                if (p.status != ProxyItem.ALIVE || (tab < 4 && !p.proto.equals(Util.PROTOS[tab]))) continue;
+                if ((iran && !p.isIran()) || (maxMs > 0 && !fasterThan(p, maxMs))) continue;
+                Integer k = n.get(ispName(p));
+                n.put(ispName(p), k == null ? 1 : k + 1);
+            }
+        }
+        for (String s : ispSel) if (!n.containsKey(s)) n.put(s, 0); // keep earlier picks removable
+        if (n.isEmpty()) { toast("No working proxies yet — Scan first · اول اسکن کن"); return; }
+        final String[] names = n.keySet().toArray(new String[0]);
+        String[] labels = new String[names.length];
+        final boolean[] on = new boolean[names.length];
+        for (int i = 0; i < names.length; i++) {
+            labels[i] = names[i] + " (" + n.get(names[i]) + ")";
+            on[i] = ispSel.contains(names[i]);
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Select ISP · انتخاب سرویس‌دهنده")
+                .setMultiChoiceItems(labels, on, new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                    public void onClick(android.content.DialogInterface d, int i, boolean checked) { on[i] = checked; }
+                })
+                .setPositiveButton("OK", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        ispSel.clear();
+                        for (int i = 0; i < names.length; i++) if (on[i]) ispSel.add(names[i]);
+                        refreshList();
+                    }
+                })
+                .setNeutralButton("All · همه", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) { ispSel.clear(); refreshList(); }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     /** Same threshold that colours a ping green (Ui.GOOD) in the list. */
@@ -379,6 +444,21 @@ public class MainActivity extends Activity {
             return b.sources - a.sources;
         }
         int rank(ProxyItem p) { return p.status == ProxyItem.ALIVE ? 0 : p.status == ProxyItem.UNTESTED ? 1 : 2; }
+    };
+
+    /** Alive first, grouped by ISP name (unknown last), fastest first inside each group. */
+    static final Comparator<ProxyItem> BY_ISP = new Comparator<ProxyItem>() {
+        public int compare(ProxyItem a, ProxyItem b) {
+            boolean la = a.status == ProxyItem.ALIVE, lb = b.status == ProxyItem.ALIVE;
+            if (la != lb) return la ? -1 : 1;
+            if (a.isp == null || b.isp == null) {
+                if (a.isp != b.isp) return a.isp == null ? 1 : -1;
+            } else {
+                int n = a.isp.compareToIgnoreCase(b.isp);
+                if (n != 0) return n;
+            }
+            return ORDER.compare(a, b);
+        }
     };
 
     // ------------------------------------------------------------------ search
@@ -568,25 +648,28 @@ public class MainActivity extends Activity {
                     boolean stopped = t.isStopped();
                     int alive = 0;
                     List<ProxyItem> al = new ArrayList<>();
-                    for (ProxyItem p : todo) if (p.status == ProxyItem.ALIVE) { alive++; if (p.country == null) al.add(p); }
+                    for (ProxyItem p : todo) if (p.status == ProxyItem.ALIVE) { alive++; al.add(p); }
                     IranIp.tag(app, al);
-                    List<ProxyItem> need = new ArrayList<>();
-                    for (ProxyItem p : al) if (p.country == null) need.add(p);
-                    if (!need.isEmpty() && !stopped && geoBudget > 0) {
-                        setStatus("Looking up countries of working proxies…", -1);
-                        new GeoIp(app).fill(need, geoBudget, stopFlag, null); // gives up at once without VPN
+                    boolean ispFailed = false;
+                    if (!al.isEmpty() && !stopped && geoBudget > 0) {
+                        setStatus("Looking up ISP and country of working proxies…", -1);
+                        GeoIp geo = new GeoIp(app);
+                        geo.fill(al, geoBudget, stopFlag, null); // gives up at once without VPN
+                        ispFailed = geo.lastError;
                     }
                     synchronized (results) {
                         for (int i = 0; i < orig.size(); i++) {
                             ProxyItem o = orig.get(i), n = todo.get(i);
                             o.status = n.status; o.latencyMs = n.latencyMs; o.checkedAt = n.checkedAt;
                             o.tlsProxy = n.tlsProxy; if (n.country != null) o.country = n.country;
+                            if (n.isp != null) o.isp = n.isp;
                         }
                         Store.saveResults(app, new ArrayList<>(results));
                     }
                     String ps = protos.size() == 4 ? "all protocols" : protos.iterator().next().toUpperCase(Locale.US);
                     summary = String.format(Locale.US, "%s: %d working of %d scanned", ps, alive, total);
                     if (stopped) summary = "Stopped · " + summary;
+                    if (ispFailed) summary += " · ISP lookup failed: turn VPN on, tap ISP / Countries";
                 } catch (Throwable th) {
                     summary = "Error: " + th.getClass().getSimpleName() + (th.getMessage() != null ? " " + th.getMessage() : "");
                 }
@@ -608,22 +691,27 @@ public class MainActivity extends Activity {
     private void lookupShownCountries() {
         if (running) { toast("Busy — wait for the current search"); return; }
         final List<ProxyItem> todo = new ArrayList<>();
-        for (ProxyItem p : shown) if (p.country == null) todo.add(p);
-        if (todo.isEmpty()) { toast("All shown proxies already have a country"); return; }
+        for (ProxyItem p : shown) if (p.country == null || p.isp == null) todo.add(p);
+        if (todo.isEmpty()) { toast("All shown proxies already have ISP and country"); return; }
+        lookup(todo);
+    }
+
+    private void lookup(final List<ProxyItem> todo) {
         stopFlag[0] = false;
         setRunning(true);
         final Context app = getApplicationContext();
         final int budget = Math.max(100, Store.geoBudget(this));
         new Thread(new Runnable() {
             public void run() {
-                new GeoIp(app).fill(todo, budget, stopFlag, new GeoIp.Progress() {
+                final GeoIp geo = new GeoIp(app);
+                geo.fill(todo, budget, stopFlag, new GeoIp.Progress() {
                     public void onGeo(int done, int total) {
                         setStatus(String.format(Locale.US, "GeoIP %d/%d", done, total), total == 0 ? 0 : done * 1000 / total);
                     }
                 });
                 synchronized (results) { Store.saveResults(app, new ArrayList<>(results)); }
                 ui.post(new Runnable() {
-                    public void run() { setRunning(false); status.setText("Countries updated"); refreshList(); }
+                    public void run() { setRunning(false); status.setText(geo.lastError ? "Lookup failed · VPN رو روشن کن و دوباره ISP / Countries رو بزن" : "ISP and countries updated"); refreshList(); }
                 });
             }
         }, "geo").start();
@@ -631,10 +719,18 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ export
 
-    private String exportText() {
+    /** headers: put a "# ISP name" line above each group (files only, when grouped by ISP). */
+    private String exportText(boolean headers) {
         boolean s = Store.withScheme(this);
         StringBuilder b = new StringBuilder();
-        for (ProxyItem p : shown) b.append(p.format(s)).append('\n');
+        String last = null;
+        for (ProxyItem p : shown) {
+            if (headers && grouped() && !ispName(p).equalsIgnoreCase(last)) {
+                last = ispName(p);
+                b.append("# ").append(last).append('\n');
+            }
+            b.append(p.format(s)).append('\n');
+        }
         return b.toString();
     }
 
@@ -653,7 +749,7 @@ public class MainActivity extends Activity {
 
     private void copyAll() {
         if (shown.isEmpty()) { toast("Nothing to copy"); return; }
-        String t = exportText();
+        String t = exportText(false);
         if (t.length() > 400_000) { toast("List too large for the clipboard — use Share or Save"); return; }
         copy(t);
         toast(String.format(Locale.US, "Copied %d proxies", shown.size()));
@@ -661,7 +757,7 @@ public class MainActivity extends Activity {
 
     private void shareTxt() {
         if (shown.isEmpty()) { toast("Nothing to share"); return; }
-        final String text = exportText();
+        final String text = exportText(true);
         final String name = fileName();
         final int n = shown.size();
         new Thread(new Runnable() {
@@ -697,7 +793,7 @@ public class MainActivity extends Activity {
 
     private void saveToDownloads() {
         if (shown.isEmpty()) { toast("Nothing to save"); return; }
-        String text = exportText();
+        String text = exportText(true);
         if (Build.VERSION.SDK_INT < 29 && Build.VERSION.SDK_INT >= 23
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             pendingSaveText = text;
@@ -803,7 +899,8 @@ public class MainActivity extends Activity {
             String st = p.status == ProxyItem.ALIVE ? "alive" : p.status == ProxyItem.DEAD ? "dead" : "untested";
             String kind = p.proto.toUpperCase(Locale.US);
             if ("https".equals(p.proto) && p.status == ProxyItem.ALIVE) kind += p.tlsProxy ? " (TLS)" : " (CONNECT)";
-            h.meta.setText(String.format(Locale.US, "%s · %s · %s · checked %s", cc, kind, st, Util.ago(p.checkedAt)));
+            h.meta.setText(String.format(Locale.US, "%s · %s · %s · checked %s", cc, kind, st, Util.ago(p.checkedAt))
+                    + (p.isp != null ? "\n" + p.isp : ""));
             if (p.status == ProxyItem.ALIVE) {
                 h.lat.setText(String.format(Locale.US, "%d ms", p.latencyMs));
                 h.lat.setTextColor(p.latencyMs < GREEN_MS ? Ui.GOOD : p.latencyMs < 4000 ? Ui.WARN : Ui.BAD);

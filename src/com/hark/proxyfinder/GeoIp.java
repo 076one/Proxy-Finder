@@ -49,20 +49,25 @@ public class GeoIp {
         return v.substring(0, bar);
     }
 
-    /** Fills country from cache, then looks up at most budget unknown IPs online. */
+    /** Cached provider name; "" = looked up but unknown, null = never looked up. */
+    private String cachedIsp(String ip) { return cached("isp:" + ip); }
+
+    /** Fills country and ISP from cache, then looks up at most budget unknown IPs online. */
     public void fill(Collection<ProxyItem> items, int budget, boolean[] stop, Progress prog) {
         Set<String> unknown = new LinkedHashSet<>();
         for (ProxyItem p : items) {
-            if (p.country != null) continue;
             String c = cached(p.ip);
-            if (c != null) { if (c.length() == 2) p.country = c; }
-            else unknown.add(p.ip);
+            if (p.country == null && c != null && c.length() == 2) p.country = c;
+            String s = cachedIsp(p.ip);
+            if (p.isp == null && s != null && s.length() > 0) p.isp = s;
+            if ((p.country == null && c == null) || (p.isp == null && s == null)) unknown.add(p.ip);
         }
         lastError = false;
         if (budget <= 0 || unknown.isEmpty()) return;
         List<String> ips = new ArrayList<>(unknown);
         if (ips.size() > budget) ips = ips.subList(0, budget);
         Map<String, String> found = new HashMap<>();
+        Map<String, String> foundIsp = new HashMap<>();
         int done = 0;
         boolean anyOk = false;
         for (int i = 0; i < ips.size() && !stop[0]; i += 100) {
@@ -77,7 +82,7 @@ public class GeoIp {
                     for (String ip : chunk) {
                         JSONObject q = new JSONObject();
                         q.put("query", ip);
-                        q.put("fields", "status,countryCode,query");
+                        q.put("fields", "status,countryCode,isp,query");
                         req.put(q);
                     }
                     String body = Util.httpPost("http://ip-api.com/batch", req.toString(), 8000, rl);
@@ -90,6 +95,9 @@ public class GeoIp {
                             String cc = "success".equals(o.optString("status")) ? o.optString("countryCode", "") : "";
                             cache.put(ip, cc + "|" + now);
                             found.put(ip, cc);
+                            String isp = o.optString("isp", "").replace('|', '/').trim();
+                            cache.put("isp:" + ip, isp + "|" + now);
+                            foundIsp.put(ip, isp);
                         }
                     }
                     ok = true; anyOk = true;
@@ -111,6 +119,10 @@ public class GeoIp {
             if (p.country == null) {
                 String c = found.get(p.ip);
                 if (c != null && c.length() == 2) p.country = c;
+            }
+            if (p.isp == null) {
+                String s = foundIsp.get(p.ip);
+                if (s != null && s.length() > 0) p.isp = s;
             }
         }
     }

@@ -12,6 +12,7 @@ public class ProxyItem {
     public final String proto;
     public String country;      // ISO-2, or null when unknown
     public boolean countryFromSource;
+    public String isp;          // provider of the proxy server, or null when unknown
     public int sources = 1;     // how many lists carried it (used to test the most-listed first)
     public int status = UNTESTED;
     public long latencyMs = -1;
@@ -43,6 +44,7 @@ public class ProxyItem {
         JSONObject o = new JSONObject();
         o.put("ip", ip); o.put("port", port); o.put("p", proto);
         if (country != null) o.put("c", country);
+        if (isp != null) o.put("i", isp);
         o.put("s", status); o.put("l", latencyMs); o.put("t", checkedAt); o.put("n", sources);
         if (tlsProxy) o.put("tls", true);
         return o;
@@ -51,6 +53,7 @@ public class ProxyItem {
     public static ProxyItem fromJson(JSONObject o) {
         ProxyItem p = new ProxyItem(o.optString("ip"), o.optInt("port"), o.optString("p"));
         p.country = o.has("c") ? o.optString("c") : null;
+        p.isp = o.has("i") ? o.optString("i") : null;
         p.status = o.optInt("s"); p.latencyMs = o.optLong("l", -1); p.checkedAt = o.optLong("t"); p.sources = o.optInt("n", 1);
         p.tlsProxy = o.optBoolean("tls");
         return p;

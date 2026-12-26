@@ -30,3 +30,9 @@ Public proxies are run by unknown third parties. Don't send passwords or sensiti
 - "Server in Iran" uses a bundled offline Iran IPv4 list (RIPE NCC), no online lookup needed.
 - 103 sources (93 on by default).
 - In-app update: the app checks this repo's latest Release once a day (and Settings → Check for updates), downloads the APK and opens the installer.
+
+## 0.2.6
+- ISP of each working proxy (from ip-api.com), shown under its row.
+- **Sort by ISP** groups the list by provider; **Select ISP** shows only the providers you pick.
+- Exports group by ISP with a `# ISP` header line (Share / Save).
+- New signing key: uninstall the old version once before installing 0.2.6.
